@@ -1,0 +1,1884 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Anima</title>
+<meta name="claude:search" content="Console portatile in pixel art con menu e impostazioni, da cui si gioca a Il Faro di Anima: Emma ripara la lampada del faro tra dialoghi e tre minigiochi. Ora a scorrimento orizzontale tipo Super Mario. Comandi touch e da tastiera.">
+<style>
+/* Stili della PAGINA e della CORNICE console (non del pixel-art interno).
+   --page / --ink: colori sfondo e testo HTML. Si adattano a dark mode.
+   max-width 380px: larghezza della "scocca" viola. */
+:root {
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  --page: #f6e6ff;
+  --ink: #4a2078;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #12071f;
+    --ink: #ffd6f2;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #12071f;
+  --ink: #ffd6f2;
+  color-scheme: dark;
+}
+html {
+  scroll-padding-top: env(safe-area-inset-top, 0px);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 13px ui-monospace, monospace;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px;
+}
+main {
+  width: 100%;
+  max-width: 380px;
+  background: #b85cd6;
+  border: 4px solid #2d1450;
+  border-radius: 18px 18px 48px 18px;
+  box-shadow: inset -6px -6px 0 #8a3fb0, inset 6px 6px 0 #e39af5;
+  padding: 18px;
+}
+canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 160 / 144;
+  image-rendering: pixelated;
+  border: 10px solid #2d1450;
+  border-radius: 8px;
+}
+.comandi {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 18px;
+}
+button {
+  font: bold 18px ui-monospace, monospace;
+  color: #ffd6f2;
+  background: #2d1450;
+  border: 0;
+  box-shadow: 0 4px 0 #1a0b2e;
+  touch-action: manipulation;
+  user-select: none;
+  cursor: pointer;
+}
+button:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #1a0b2e;
+}
+button:focus-visible {
+  outline: 3px solid #fff;
+}
+.croce {
+  display: grid;
+  grid-template: repeat(3, 42px) / repeat(3, 42px);
+}
+.ab {
+  display: flex;
+  gap: 12px;
+}
+.ab button {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #ff4f9d;
+  color: #2d1450;
+}
+.ab button:first-child {
+  margin-top: 28px;
+}
+.start {
+  display: block;
+  margin: 12px auto 0;
+  padding: 6px 20px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+p {
+  text-align: center;
+}
+#g {
+  width: 90%;
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+.comandi,
+.start {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.comandi button,
+.start {
+  touch-action: none;
+}
+</style>
+</head>
+<body>
+<main>
+  <!-- Schermo della console (menu / impostazioni) -->
+  <canvas id="c" width="160" height="144" aria-label="Schermo della console"></canvas>
+  <!-- Schermo del gioco vero e proprio (nascosto finché non si avvia) -->
+  <canvas id="g" width="120" height="120" aria-label="Il Faro di Anima" style="display:none"></canvas>
+
+  <!-- Controlli touch: croce direzionale + bottoni A/B -->
+  <div class="comandi">
+    <div class="croce">
+      <button style="grid-area:1/2" data-k="su" aria-label="Su">▲</button>
+      <button style="grid-area:2/1" data-k="sx" aria-label="Sinistra">◀</button>
+      <button style="grid-area:2/3" data-k="dx" aria-label="Destra">▶</button>
+      <button style="grid-area:3/2" data-k="giu" aria-label="Giù">▼</button>
+    </div>
+    <div class="ab">
+      <button data-k="no" aria-label="Indietro">B</button>
+      <button data-k="ok" aria-label="Conferma">A</button>
+    </div>
+  </div>
+  <button class="start" data-k="ok">START</button>
+</main>
+<p>
+  Frecce o WASD: muoviti · Z o Spazio: A<br>
+  X o Esc: B (menu di pausa)
+</p>
+
+<script>
+/* =============================================================================
+   PIXEL PLAY + IL FARO DI ANIMA
+   -----------------------------------------------------------------------------
+   COME E' ORGANIZZATO IL FILE
+   1) HTML: cornice della "console", due canvas (menu e gioco), bottoni touch
+   2) CSS:  colori della pagina e stile bottoni (non cambia la logica di gioco)
+   3) JS console: menu, pausa, impostazioni, volume, tema, beep
+   4) JS FARO:  il gioco vero (mappa, dialoghi, livelli, minigiochi, musica)
+
+   COMANDI
+   - Frecce / WASD = muovi o scorri menu
+   - Z / Invio / Spazio = A (conferma / parla)
+   - X / Esc / Backspace = B (pausa in gioco, indietro nei menu)
+   - Bottoni touch sulla pagina = stessi comandi
+
+   COSA PUOI MODIFICARE FACILMENTE
+   - Testi dialoghi: array SC dentro FARO (stringhe separate da # e |)
+   - Nomi personaggi: array NM
+   - Posizioni NPC sulla mappa: array N  [x, y, indiceSprite]
+   - Mappa: array MAP (ogni carattere = un tile, vedi TS)
+   - Palette colori gioco: PAL dentro FARO (16 colori stile PICO-8)
+   - Palette menu console: PAL all'inizio dello script (tema viola/rosa)
+   - Musiche: array TR e tempi ST (lettere a-z = note, - = legatura, . = pausa)
+   - Livelli: array LVL e LOCS (titoli, colori scenario, sprite compagni)
+   - Volume di default: variabile volume (0-5)
+   - Dimensione tile a schermo: TSZ (16 = personaggi/strada grandi)
+   - Larghezza mappa: MAP_W e lunghezze delle stringhe in MAP
+
+   FLUSSO DEL GIOCO
+   Benvenuto -> Menu -> Gioca -> Erika (missione) -> Menu livelli
+   -> Livello personaggio (storia + minigioco + cristallo) -> ... -> Faro
+
+   VARIABILI IMPORTANTI DELLA CONSOLE
+   schermo: 'benvenuto' | 'menu' | 'opzioni' | 'gioco' | 'pausa'
+   attivo: true solo mentre il gioco gira (false in pausa/menu)
+   daPausa: se true, da Impostazioni si torna al menu Pausa
+   ============================================================================= */
+
+// ---------- COSTANTI DELLA CONSOLE (menu / pausa / impostazioni) ----------
+// Canvas del menu: 160x144 pixel (stile Game Boy). NON confondere con il canvas gioco #g
+const cv = document.getElementById('c');
+const x2 = cv.getContext('2d');
+
+// Due temi di 6 colori ciascuno. Cambia le stringhe hex per nuovi colori menu.
+// Indici usati sotto: BG, BG2, DARK, MID, ACC, LIGHT
+const PAL = [
+  ['#1a0b2e', '#2d1450', '#4a2078', '#9d5cff', '#ff77c8', '#ffd6f2'], // tema 0 = viola
+  ['#3d0a2c', '#6b1850', '#a12d75', '#ff9ad0', '#ff4f9d', '#ffe9f4']  // tema 1 = rosa
+];
+// Scorciatoie agli indici della palette menu (non sono colori, sono numeri 0-5)
+const [BG, BG2, DARK, MID, ACC, LIGHT] = [0, 1, 2, 3, 4, 5];
+
+// Font 3x5 per lettere e numeri (codificati in ottale)
+const L = [
+  0o25755, 0o65656, 0o34443, 0o65556, 0o74647, 0o74644, 0o34553, 0o55755,
+  0o72227, 0o11152, 0o55655, 0o44447, 0o57755, 0o65555, 0o25552, 0o65644,
+  0o25563, 0o65655, 0o34216, 0o72222, 0o55557, 0o55552, 0o55775, 0o55255,
+  0o55222, 0o71247
+];
+const N = [
+  0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71111,
+  0o75757, 0o75717
+];
+const P = {
+  '!': 0o22202,
+  ':': 0o02020,
+  '<': 0o12421,
+  '>': 0o42124,
+  '-': 0o00700,
+  '.': 0o00002
+};
+
+// Sprite del gatto e del cuore (menu)
+const GATTO = [
+  "x.........x", "xx.......xx", "xpx.....xpx", "xxxxxxxxxxx", "xxxxxxxxxxx",
+  "xxoxxxxxoxx", "xxoxxxxxoxx", "xppxxpxxppx", "xxxxxxxxxxx", ".xxxxxxxxx."
+];
+const CUORE = [".p.p.", "ppppp", "ppppp", ".ppp.", "..p.."];
+
+// ---------- STATO DELLA CONSOLE (valori che cambiano a runtime) ----------
+// schermo: quale pagina della console stai vedendo
+//   'benvenuto' = schermata start
+//   'menu'      = Gioca / Impostazioni
+//   'opzioni'   = volume, suoni, musica, tema
+//   'gioco'     = in partita (o caricamento)
+//   'pausa'     = menu di pausa (Riprendi / Impostazioni / Esci)
+let schermo = 'benvenuto';
+let sel = 0;          // quale voce e' evidenziata (0 = prima riga)
+let volume = 3;       // volume di default 0..5  <-- modificabile
+let suoni = true;     // effetti sonori on/off
+let tema = 0;         // 0 viola, 1 rosa  <-- modificabile
+let inizio = 0;       // timestamp avvio caricamento partita
+let ac;               // AudioContext per i beep del menu
+let musica = true;    // musica di sottofondo on/off
+let attivo = false;   // true = il loop del gioco FARO sta girando
+let avviato = false;  // true = una partita e' gia' stata avviata almeno una volta
+let daPausa = false;  // true = le Impostazioni sono state aperte dal menu Pausa
+let msgSalva = 0;     // timestamp feedback "SALVATO!" nel menu pausa
+let caricaNuova = false; // true = avvia nuova partita dopo il caricamento
+
+// ---------- FUNZIONI DI DISEGNO DELLA CONSOLE ----------
+function rett(x, y, w, h, c) {
+  x2.fillStyle = PAL[tema][c];
+  x2.fillRect(x, y, w, h);
+}
+
+function testo(s, x, y, sc, c) {
+  [...s].forEach((ch, i) => {
+    const g = ch >= 'A' && ch <= 'Z' ? L[ch.charCodeAt(0) - 65]
+            : ch >= '0' && ch <= '9' ? N[+ch]
+            : P[ch] || 0;
+    for (let r = 0; r < 5; r++) {
+      for (let k = 0; k < 3; k++) {
+        if ((g >> (12 - 3 * r)) & (4 >> k)) {
+          rett(x + (i * 4 + k) * sc, y + r * sc, sc, sc, c);
+        }
+      }
+    }
+  });
+}
+
+const cx = (s, sc) => Math.floor((160 - (s.length * 4 * sc - sc)) / 2);
+const centro = (s, y, sc, c) => testo(s, cx(s, sc), y, sc, c);
+
+function titolo(s, y, sc) {
+  testo(s, cx(s, sc) + 1, y + 2, sc, DARK);
+  centro(s, y, sc, ACC);
+}
+
+function sprite(s, x, y, sc) {
+  s.forEach((riga, r) => {
+    [...riga].forEach((p, k) => {
+      if (p !== '.') {
+        rett(x + k * sc, y + r * sc, sc, sc, p === 'x' ? LIGHT : p === 'o' ? BG : ACC);
+      }
+    });
+  });
+}
+
+function sfondo(t) {
+  rett(0, 0, 160, 144, BG);
+  rett(0, 96, 160, 48, BG2);
+  for (let x = 0; x < 160; x += 2) rett(x, 95, 1, 1, BG2);
+  for (let i = 0; i < 28; i++) {
+    if ((Math.floor(t / 400) + i) % 5) {
+      rett((i * 47 + 13) % 160, (i * 29 + 7) % 92, 1, 1, i % 3 ? MID : LIGHT);
+    }
+  }
+}
+
+function pulsante(s, y, scelto) {
+  const c = scelto ? ACC : MID;
+  rett(21, y, 118, 22, c);
+  rett(20, y + 1, 120, 20, c);
+  rett(22, y + 2, 116, 18, scelto ? DARK : BG);
+  centro(s, y + 6, 2, scelto ? LIGHT : MID);
+  if (scelto) sprite(CUORE, 10, y + 8, 1);
+}
+
+function disegna(t) {
+  sfondo(t);
+  if (schermo === 'benvenuto') {
+    sprite(GATTO, 63, 18 + Math.floor(t / 500) % 2, 3);
+    titolo('ANIMA', 58, 3);
+    centro('THE GAME', 84, 1, LIGHT);
+    if (Math.floor(t / 500) % 2 === 0) centro('PREMI START', 116, 1, LIGHT);
+  } else if (schermo === 'menu') {
+    titolo('MENU', 18, 4);
+    pulsante('GIOCA', 52, sel === 0);
+    pulsante('IMPOSTAZIONI', 84, sel === 1);
+    centro('A: SCEGLI  B: ESCI', 130, 1, LIGHT);
+  } else if (schermo === 'carica') {
+    titolo('PARTITA', 16, 4);
+    pulsante('CONTINUA', 52, sel === 0);
+    pulsante('NUOVA PARTITA', 84, sel === 1);
+    centro('A: SCEGLI  B: INDIETRO', 130, 1, LIGHT);
+  } else if (schermo === 'pausa') {
+    titolo('PAUSA', 12, 3);
+    pulsante('RIPRENDI', 38, sel === 0);
+    pulsante('SALVA', 60, sel === 1);
+    pulsante('IMPOSTAZIONI', 82, sel === 2);
+    pulsante('ESCI', 104, sel === 3);
+    if (msgSalva && performance.now() - msgSalva < 1200) {
+      centro('SALVATO!', 130, 1, ACC);
+    } else {
+      centro('A: SCEGLI  B: RIPRENDI', 130, 1, LIGHT);
+    }
+  } else if (schermo === 'opzioni') {
+    titolo('IMPOSTAZIONI', 16, 2);
+    ['VOLUME', 'SUONI', 'MUSICA', 'TEMA', 'INDIETRO'].forEach((voce, i) => {
+      const y = 48 + i * 20;
+      const s = i === sel;
+      const c = s ? LIGHT : MID;
+      if (s) {
+        rett(12, y - 5, 136, 15, DARK);
+        sprite(CUORE, 16, y, 1);
+      }
+      testo(voce, 26, y, 1, c);
+      if (i === 0) {
+        for (let v = 0; v < 5; v++) {
+          rett(96 + v * 8, y, 6, 5, v < volume ? ACC : s ? BG : DARK);
+        }
+      }
+      if (i === 1) testo(suoni ? 'SI' : 'NO', 96, y, 1, c);
+      if (i === 2) testo(musica ? 'SI' : 'NO', 96, y, 1, c);
+      if (i === 3) testo(tema ? '< ROSA >' : '< VIOLA >', 96, y, 1, c);
+    });
+  } else {
+    // Schermata di caricamento del gioco
+    const p = Math.floor((t - inizio) / 20);
+    if (p < 100) {
+      centro('IL FARO DI ANIMA', 40, 1, ACC);
+      centro('CARICAMENTO', 56, 1, LIGHT);
+      rett(29, 69, 102, 10, MID);
+      rett(30, 70, 100, 8, BG);
+      rett(30, 70, p, 8, ACC);
+    } else if (!attivo) {
+      entra();
+    }
+  }
+}
+
+// ---------- AUDIO BEEP DELLA CONSOLE ----------
+function beep(f) {
+  if (!suoni || !volume) return;
+  try {
+    ac = ac || new AudioContext();
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = 'square';
+    o.frequency.value = f;
+    g.gain.value = volume * 0.02;
+    o.connect(g).connect(ac.destination);
+    o.start();
+    o.stop(ac.currentTime + 0.07);
+  } catch (e) {}
+}
+
+// ---------- GESTIONE INPUT DELLA CONSOLE ----------
+function premi(k) {
+  if (schermo === 'benvenuto') {
+    if (k === 'ok') {
+      schermo = 'menu';
+      sel = 0;
+    }
+  } else if (schermo === 'gioco') {
+    // durante il caricamento B non fa nulla di speciale
+  } else if (schermo === 'pausa') {
+    if (k === 'su') sel = (sel + 3) % 4;
+    if (k === 'giu') sel = (sel + 1) % 4;
+    if (k === 'ok') {
+      if (sel === 0) riprendi();
+      else if (sel === 1) {
+        if (FARO.save()) msgSalva = performance.now();
+      } else if (sel === 2) {
+        daPausa = true;
+        schermo = 'opzioni';
+        sel = 0;
+      } else {
+        daPausa = false;
+        esci();
+      }
+    } else if (k === 'no') {
+      riprendi();
+    }
+  } else if (schermo === 'carica') {
+    if (k === 'su' || k === 'giu') sel = 1 - sel;
+    if (k === 'ok') {
+      caricaNuova = sel === 1;
+      if (caricaNuova) FARO.reset();
+      else if (!FARO.load()) FARO.reset();
+      schermo = 'gioco';
+      inizio = performance.now();
+      FARO.audio();
+    } else if (k === 'no') {
+      schermo = 'menu';
+      sel = 0;
+    }
+  } else {
+    const n = schermo === 'menu' ? 2 : 5;
+    if (k === 'su') sel = (sel + n - 1) % n;
+    if (k === 'giu') sel = (sel + 1) % n;
+
+    if (schermo === 'menu') {
+      if (k === 'ok') {
+        if (sel === 0) {
+          // Se c'e' un salvataggio, chiedi Continua / Nuova partita
+          if (FARO.hasSave()) {
+            schermo = 'carica';
+            sel = 0;
+          } else {
+            caricaNuova = true;
+            FARO.reset();
+            schermo = 'gioco';
+            inizio = performance.now();
+            FARO.audio();
+          }
+        } else {
+          daPausa = false;
+          schermo = 'opzioni';
+          sel = 0;
+        }
+      } else if (k === 'no') {
+        schermo = 'benvenuto';
+      }
+    } else if (k === 'no' || (k === 'ok' && sel === 4)) {
+      // torna al menu pausa o al menu principale
+      if (daPausa) {
+        schermo = 'pausa';
+        sel = 2; // Impostazioni
+      } else {
+        schermo = 'menu';
+        sel = 1;
+      }
+    } else {
+      const d = k === 'dx' || k === 'ok' ? 1 : k === 'sx' ? -1 : 0;
+      if (d) {
+        if (sel === 0) volume = (volume + d + 6) % 6;
+        if (sel === 1) suoni = !suoni;
+        if (sel === 2) musica = !musica;
+        if (sel === 3) tema = 1 - tema;
+      }
+    }
+  }
+  beep(k === 'ok' ? 880 : k === 'no' ? 330 : 550);
+}
+
+/* =============================================================================
+   IL FARO DI ANIMA  (modulo FARO)
+   Avventura a scorrimento orizzontale. Emma raccoglie 4 cristalli e riaccende
+   il faro. Ogni cristallo e' un LIVELLO legato a un personaggio + minigioco.
+
+   MODIFICHE FREQUENTI
+   - SC[]     = tutti i dialoghi (vedi commento sopra all'array)
+   - MAP / N  = mondo e personaggi sul sentiero
+   - LVL/LOCS = nomi livelli e colori degli scenari storia
+   - RQ / RC  = enigmi di Alex e risposte corrette
+   - TR / ST  = melodie e velocita' musica
+   ============================================================================= */
+const FARO = (() => {
+  // ---------- DATI GRAFICI ----------
+  // 16 colori stile PICO-8. Indice 0 = trasparente negli sprite.
+  // Per cambiare un colore del gioco, modifica il valore hex qui sotto.
+  // 0 nero/trasp. 1 blu scuro 2 viola 3 verde scuro 4 marrone 5 grigio
+  // 6 grigio chiaro 7 bianco 8 rosso 9 arancio 10 giallo 11 verde chiaro
+  // 12 azzurro 13 indaco 14 rosa 15 pesca
+  const PAL = [
+    0, 0x1D2B53, 0x7E2553, 0x008751, 0xAB5236, 0x5F574F, 0xC2C3C7, 0xFFF1E8,
+    0xFF004D, 0xFFA300, 0xFFEC27, 0x00E436, 0x29ADFF, 0x83769C, 0xFF77A8, 0xFFCCAA
+  ].map(c => 0xFF000000 | (c & 255) << 16 | c & 0xFF00 | c >> 16);
+
+  // Font 3x5 (solo maiuscolo + alcuni segni)
+  const CH = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?'-:>()";
+  const FT = "00000 25755 65656 34443 65556 74647 74644 34553 55755 72227 11152 55655 44447 57755 65555 25552 65644 25573 65655 34216 72222 55557 55552 55775 55255 55222 71247 75557 26227 61247 61216 55711 74616 34757 71222 75757 75716 00002 00024 22202 61202 22000 00700 02020 42124 24442 21112 ";
+
+  // Sprite 8x8 (ogni stringa = 8 righe di 8 cifre esadecimali = indici colore)
+  // 0 erba, 1 acqua, 2 sentiero, 3 albero, 4 casa, 5 cima faro, 6 base faro,
+  // 7 Emma (capelli marroni), 8 Erika (capelli ricci), 9 Alex, 10 Zuzu, 11 Silvia (granchio), 12 Milena, 13 Tommy (gatto grigio), 14 Triglia (Arianna), 15 Nonna Sonia
+  const SP = [
+    "BBBBBBBB BB3BBBBB BBBBBBBB BBBBBB3B BBBBBBBB B3BBBBBB BBBBBBBB BBBB3BBB ",
+    "CCCCCCCC C77CCCCC CCCCCCCC CCCCC77C CCCCCCCC CC77CCCC CCCCCCCC C77CC77C ",
+    "FFFFFFFF FF9FFFFF FFFFFFFF FFFFF9FF FFFFFFFF F9FFFFFF FFFFFFFF FFFF9FFF ",
+    "BB3333BB B33B333B 3333B333 B333333B BB3333BB BBB44BBB BBB44BBB BBB44BBB ",
+    "BB8888BB B888888B 88888888 11111111 7CC77447 7CC77447 77777447 55555555 ",
+    "0AA00AA0 AAFFFFAA AFFFFFFA 0A1AA1A0 0AAAAAA0 0AAAAAA0 0A7777A0 0A7777A0 ",
+    "BB8888BB B888888B B8FFFF8B B888888B B888888B BB8888BB B844448B 04444440 ",
+    "00444400 04444440 44FFFF44 4FCFFCF4 04FFFF40 0EEEEEE0 0EEEEEE0 04000400 ",
+    "04545400 45454440 54FFFF45 4F1FF1F4 04FFFF40 0CCCCCC0 0CCCCCC0 04000400 ",
+    "40000004 44444444 47744774 47144174 44499444 44666644 44666644 09900990 ",
+    "09000090 09999990 99199199 999EE999 09977990 09999990 09999990 09900990 ",
+    "08000080 88000088 08788780 08188180 08888880 08988980 08888880 80800808 ",
+    "00111100 01111110 01FFFF10 011FF110 00FFFF00 0EEEEEE0 0EEEEEE0 0E00E0E0 ",
+    "06000060 06666660 66116166 66677666 05555550 05666560 05555550 05000500 ",
+    "04400440 44444444 44FFFF44 4F1FF1F4 04FFFF40 01212120 01111110 01000100 ",
+    "00777700 07777770 7F1FF1F7 0FFFFF00 05555550 05555550 05577550 05000500 ",
+    // 16 Pooh: orsetto giallo, maglietta rossa (stile semplice come gli altri)
+    "0AA00AA0 0AAAAAA0 AA1AA1AA AAA4AAAA 0AAAAAA0 08888880 A888888A 0A0000A0 ",
+    // 17 Ulivo: chioma verde oliva + tronco
+    "0033B300 033BB330 33B33B33 0B3333B0 003BB300 00444000 00444000 04444440 "
+  ];
+
+  // ---------- MAPPA DEL SENTIERO (hub esplorabile) ----------
+  // Ogni riga di MAP e' una stringa di lunghezza MAP_W.
+  // Simboli tile: . erba | ~ acqua | = sentiero | T albero | H casa | l/L faro
+  // Solidi (non calpestabili): ~ T H l L   (vedi funzione solid())
+  // GROUND = riga Y su cui cammina Emma (solo movimento orizzontale)
+  // TSZ = pixel a schermo di un tile (16 = 2x rispetto agli sprite 8x8)
+  // VIS = quante colonne di tile si vedono nel canvas 120px (~120/16)
+  // Per allungare il mondo: aumenta MAP_W e aggiungi caratteri a OGNI riga di MAP.
+  const MAP_W = 40;
+  const MAP_H = 7;
+  const GROUND = 3;
+  const TSZ = 16;
+  const VIS = 8;
+  const MAP = [
+    "....T....T..........T........T......T...",
+    "...H.........H..........H............l..",
+    "....T....T.......T..........T......T.L..",
+    "=======================================L",
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+    "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+  ];
+
+  const TS = ".~=THlL";
+  // 0 Erika, 1 Alex, 2 Zuzu, 3 Silvia, 4 Emma, 5 Enrico, 6 Milena, 7 Tommy, 8 Triglia, 9 Nonna Sonia
+  const NM = ["ERIKA", "ALEX (GUFO)", "ZUZU", "SILVIA (GRANCHIO)", "EMMA", "ENRICO", "MILENA", "TOMMY", "TRIGLIA (ARIANNA)", "NONNA SONIA"];
+
+  // NPC sul sentiero: ogni voce e' [colonnaX, rigaY, indice dello sprite in SP]
+  // Indici 0-4: Erika + 4 guardiani dei cristalli (livelli)
+  // Indici 5-7: personaggi secondari (solo dialogo, niente cristallo)
+  // Gli NPC sono OLTREPASSABILI (non bloccano il cammino). Cambia le X per spostarli.
+  const N = [
+    [4, GROUND, 8],   // 0 Erika (villaggio, 1 casella piu lontana da Emma)
+    [8, GROUND, 9],   // 1 Alex (bosco / ulivo)
+    [14, GROUND, 10], // 2 Zuzu (piazza)
+    [20, GROUND, 11], // 3 Cleo (spiaggia)
+    [28, GROUND, 12], // 4 Milena (colline)
+    [11, GROUND, 13], // 5 Tommy (gatto, mercato)
+    [17, GROUND, 14], // 6 Triglia / Arianna
+    [33, GROUND, 15]  // 7 Nonna Sonia (presso il faro)
+  ];
+
+  // Casella della porta del faro (tile 'L' sulla mappa). Serve per il finale.
+  const FARO_X = 39;
+  const FARO_Y = GROUND;
+
+  // Enigmi di Alex (minigioco 1).
+  // Ogni voce: [testo_con_|_per_acapo, opzione0, opzione1, opzione2]
+  // RC[i] = indice (0-2) della risposta giusta per l'enigma i
+  // Per aggiungere un terzo enigma: una riga in RQ e un numero in RC, e alza il controllo rq===2 in mgu.
+  const RQ = [
+    ["STO SULLA COSTA, HO UN|OCCHIO DI LUCE E NON|DORMO MAI. CHI SONO?", "LA LUNA", "IL FARO", "UN GUFO"],
+    ["PIU' NE TOGLI, PIU'|GRANDE DIVENTO.|CHE COSA SONO?", "UN PALLONE", "UN SACCO", "UN BUCO"]
+  ];
+  const RC = [1, 2];
+
+  // ---------- DIALOGHI (array SC) ----------
+  // FORMATO DI OGNI STRINGA:
+  //   - pagine separate da #
+  //   - a capo nel testo con |
+  //   - primo carattere di pagina = chi parla:
+  //       0 Erika, 1 Alex, 2 Zuzu, 3 Silvia, 4 Emma, 5 Enrico, 6 Milena,
+  //       7 Tommy, 8 Triglia (o Pooh nel bosco), 9 Nonna Sonia
+  //   - pagina che inizia con ? = menu scelte del giocatore (opzioni separate da |)
+  //     subito dopo devono esserci TANTE pagine di risposta quante le opzioni
+  // INDICE APPROSSIMATIVO:
+  //   0 intro | 1-3 Erika | 4-6 sfide | 7-9 vittorie corte | 10-12 dopo sfida
+  //   13-14 faro | 15 finale | 16-18 Milena | 19-22 storie di livello
+  //   23-25 secondari | 26-29 epiloghi dopo minigioco
+  // Per aggiungere una battuta: inserisci testo nella stringa giusta, separato da #.
+  const SC = [
+    "9IL FARO DI ANIMA|LE AVVENTURE DI EMMA#9ANIMA, NOTTE DI|TEMPESTA. IL FARO SI E'|SPENTO!#9LE BARCHE SI SONO PERSE|NELLA NEBBIA. SOLO EMMA|PUO' AIUTARE.#9PARLA CON ERIKA,|POI CON GLI AMICI LUNGO|LA STRADA A DESTRA!",
+    "0EMMA! LA LAMPADA DEL|FARO SI E' ROTTA IN|4 CRISTALLI. IL VENTO|LI HA SPARSI!#0ALEX NEL BOSCO, ZUZU IN|PIAZZA, SILVIA IN|SPIAGGIA, MILENA|SULLE COLLINE.#0C'E' ANCHE TOMMY, TRIGLIA|E NONNA SONIA: ASCOLTALI,|HANNO STORIE DA RACCONTARE.#0DICONO CHE UN MOSTRO|ABITI NELLA NEBBIA...#?CI PENSO IO!|HO UN PO' DI PAURA|ESISTE IL MOSTRO?#0BRAVA! SEGUI IL SENTIERO|E RACCOGLI I 4 CRISTALLI.#0CORAGGIO, TORNA QUANDO|SEI PRONTA. IO TI ASPETTO.#0E' SOLO UNA STORIA DA|SPIAGGIA! ORA MUOVITI!",
+    "0ANCORA QUI, EMMA?#?DOVE SONO?|HO FAME...|CIAO ERIKA!#0BOSCO, PIAZZA, SPIAGGIA,|COLLINE... E IL FARO IN|FONDO A DESTRA.#0PRIMA I CRISTALLI, POI|IL PANE. IL FARO|NON ASPETTA!#0CIAO CARA! IL VILLAGGIO|CONTA SU DI TE!",
+    "0CE L'HAI FATTA!#?VADO AL FARO!|SONO STANCA|E IL MOSTRO?#0PERFETTO, SEGUI SONIA:|IL FARO E' PROPRIO LI'.#0RIPOSA UN ATTIMO, POI|CORRI ALLA LUCE.#0SCOPRIRAI LA VERITA'|LAGGIO. VAI!",
+    "1UH UH! CERCHI IL|CRISTALLO DELLA LAMPADA?#?SI, RACCONTAMI!|NO, PASSO|CHI SEI?#1ALLORA ASCOLTA LA MIA|STORIA, PICCOLA GUFO...#1UH UH, TORNA QUANDO VUOI.|IL CRISTALLO RESTA QUI.#1SONO ALEX, IL GUFO|SAGGIO DEL BOSCO!",
+    "2MIAO! IL CRISTALLO BRILLA|COME UN PESCE D'ARGENTO.#?BALLO CON TE!|NON ORA|PERCHE' DANZI?#2PRIMA UNA STORIA DI|MERCATO E MARE, MIAO!#2MIAO... TORNA QUANDO HAI|VOGLIA DI MUOVERTI!#2PERCHE' IL MARE CANTAVA|STANOTTE! MIAO MIAO!",
+    "3SNIP SNIP! IL CRISTALLO E'|NEL MIO TESORO DI SABBIA.#?LO PRENDO!|LASCIA STARE|COSA FAI?#3TI PORTO SULLA SPIAGGIA|DI QUELLA NOTTE...#3SNIP... IL TESORO RESTA|MIO PER ORA.#3SCAVO BUCHE E COLLEZIONO|COSE LUCICICANTI!",
+    "1BRAVA!#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    "2MIAO MIAO!#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    "3PERFETTO!#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    "1UH UH, HAI GIA' IL MIO|CRISTALLO.#?GRAZIE ALEX!|HAI ALTRI ENIGMI?|A DOPO!#1DI NOTTE VEDO TUTTO, E|TI TERRO' D'OCCHIO.#1UH UH, UNO BASTA PER OGGI.|VAI AL FARO!#1UH UH! BUONA FORTUNA!",
+    "2MIAO! HAI GIA' BALLATO|#?ERA DIVERTENTE!|ANCORA?|CIAO ZUZU!#2TI SEGUO CON GLI OCCHI.|VAI, VAI, VAI!#2MIAO, LE ZAMPE SONO|STANCHE. UN'ALTRA VOLTA!#2MIAO MIAO, A PRESTO!",
+    "3SNIP! IL MARE E' CALMO|#?GRAZIE SILVIA!|ALTRO TESORO?|ADDIO!#3PORTA LUCE A TUTTI,|AMICA DEL GRANCHIO!#3SNIP, HO DATO IL PEZZO|MIGLIORE. BASTA COSI'!#3SNIP SNIP! A RISENTIRCI!",
+    "9IL FARO E' APERTO, MA|LA LAMPADA E' INCOMPLETA.|TROVA I 4 CRISTALLI!",
+    "9HAI TUTTI I CRISTALLI!|CORRI AL FARO,|A DESTRA!",
+    "9LA LAMPADA SI ACCENDE: IL|FARO BRILLA DI NUOVO!|LA NEBBIA SI APRE E...#9UN'OMBRA ENORME EMERGE:|ERA LA BALENA ENRICO!#5BUUUUUM! ERO PERSO NELLA|NEBBIA. HO VISTO LA LUCE!|GRAZIE, EMMA!#?DI NIENTE!|CHE SPAVENTO!|SEI TU IL MOSTRO?#5ORA HO UNA CASA DI LUCE.|TORNERO' A TROVARTI!#5TRANQUILLO, SONO SOLO|UNA BALENA SMARRITA.#5ERO SOLO PERSO! NESSUN|MOSTRO, SOLO NEBBIA.#9LE BARCHE TORNANO A RIVA.|ANIMA FESTEGGIA.#9FINE|PREMI A PER RICOMINCIARE",
+    "6VRUUM! IL CRISTALLO E'|NEL MIO BOLIDE DA CORSA.#?GUIDO IO!|HO PAURA DI GUIDARE|COS'E' UN BOLIDE?#6TI RACCONTO PERCHE'|CORRO SULLE COLLINE...#6VRUUM... TORNA QUANDO HAI|CORAGGIO DA PILOTA!#6LA MIA AUTO DA COLLINE!|VELOCE COME IL VENTO!",
+    "6CHE PILOTA!#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    "6HAI GIA' VINTO LA GARA.#?GRAZIE MILENA!|UN ALTRO GIRO?|A PRESTO!#6SE HAI BISOGNO DI UN|PASSAGGIO, FISCHIA!#6IL MOTORE E' CALDO.|UN'ALTRA VOLTA!#6VRUUM VRUUM! CIAO!",
+    // 19 Storia Alex + Emma + Pooh (bosco) — lunga, con scelte
+    "9TI PORTA NEL BOSCO|100 ACRI...#8EHI! FERMI! QUI NON SI|ENTRA SENZA SALUTARE|L'ULIVO.#1UH UH, E' EMMA. LA|MANDANO DAL VILLAGGIO.#?SALVE, ULIVO!|CHI E' POOH?|PERCHE' SIAMO QUI?#8L'ULIVO SCUOTE I RAMI.|ACCETTA IL SALUTO.|PUOI PASSARE.#8SONO POOH, SENTINELLA.|PROTEGGO L'ULIVO|DEL BOSCO.#1PERCHE' IL CRISTALLO DEL|FARO E' QUI, EMMA. E LA|STORIA E' LUNGA.#9IL VENTO TRA LE FOGLIE|RACCONTA UNA NOTTE DI|TEMPESTA...#1ANNI FA DORMIVO SU QUESTO|ALBERO. IL FULMINE LO|SPEZZO' A META'.#8IO CADDI NEL FANGO.|CREDEVO FOSSE LA FINE.#1POI UNA LUCE TAGLIO' LA|NEBBIA: IL FARO.|CI GUIDO' FINO AL|VILLAGGIO.#?CHE CORAGGIO!|AVEVI PAURA?|E IL CRISTALLO?#1CORAGGIO O DISPERAZIONE,|EMMA. SI MESCOLANO.#8AVEVAMO TANTISSIMA PAURA.|MA LA LUCE NON MENTE.#1IL CRISTALLO E' UN|PEZZO DI QUELLA NOTTE.|LO CUSTODISCO IO.#4LO USEREMO PER SALVARE|TUTTI, ALEX.#8ATTENTA: IL BOSCO PROVA|CHI VUOLE LA LUCE.#1DUE ENIGMI, COME DUE|LAMPI SUL MARE. SE VEDI|BENE, IL CRISTALLO E' TUO.#?SONO PRONTA!|HO UN DUBBIO...|POOH, MI AIUTI?#1ALLORA APRI GLI OCCHI,|PICCOLA GUFO!#1I DUBBI SONO BUONI.|ASCOLTA BENE LE PAROLE.#8IO TIFO PER TE DALL'ULIVO.|NON FARTI INGANNARE!",
+    // 20 Storia Zuzu + Emma + Tommy (piazza)
+    "9TI PORTA IN PIAZZA DEL|MERCATO...#7BANCO APERTO! OGGI SI|DANZA, SI PESCA E SI|ASCOLTA!#2MIAO! EMMA E' ARRIVATA|PER IL CRISTALLO CHE|BRILLA COME PESCE.#?CIAO ZUZU!|CIAO TOMMY!|COSA SUCCEDE QUI?#2MIAO MIAO, BENVENUTA|SOTTO LE STELLE DELLA|PIAZZA.#7IO VENDO STORIE E PESCE.|OGGI LE STORIE COSTANO|UN BALLO.#9ANNI FA, ZUZU ERA UN|GATTINO MAGRO SUL Molo...#2DANZAVO PER I PESCATORI.|SE IL RITMO ERA GIUSTO,|MI DAVANO LE LISCHE.#7SENZA RITMO LE BARCHE|PERDONO IL PORTO. IL MARE|VUOLE MUSICA, EMMA.#2IL CRISTALLO BATTE QUEL|RITMO. SENZA DI LUI LE|ONDE SI CONFONDONO.#?INSEGNAMI IL BALLO!|PERCHE' PROPRIO IO?|TOMMY, TU DANZI?#2PERCHE' IL FARO HA|BISOGNO DI CHI NON HA|PAURA DI SBAGLIARE|UN PASSO.#7IO BATTO LE MANI. ZUZU|MOSTRA LE ZAMPE. TU|RIPETI!#2GUARDA BENE LA SEQUENZA.|IL MARE TI ASCOLTA, MIAO!#?CI PROVO!|HO LE GAMBE MOLLI|ANCORA UNA STORIA#2PERFETTO! NON GUARDARE|LA FOLLA, GUARDA ME.#2LE GAMBE MOLLI IMPARANO.|RESPIRA E SEGUI.#7UN'ALTRA STORIA DOPO IL|BALLO. PRIMA IL RITMO!",
+    // 21 Storia Silvia + Emma + Nonna Sonia (spiaggia)
+    "9TI PORTA SULLA SPIAGGIA|D'ARGENTO...#9LE CONCHIGLIE CANTANO.|IO, NONNA SONIA,|CUSTODISCO IL SENTIERO|DELLA RIVA.#3SNIP! EMMA, HAI I PIEDI|SULLA MIA SABBIA. CERCHI|IL TESORO LUCICICANTE?#?SI, IL CRISTALLO!|COSA CANTANO?|HO PAURA DEL MARE#3ALLORA ASCOLTA LA MAREA.|PORTA STORIE E PERICOLO.#9CANTANO DI UNA NOTTE IN|CUI LA NEBBIA INGHOTTI'|TUTTO IL RUMORE.#3HO TROVATO IL CRISTALLO|DENTRO UNA CONCHIGLIA,|DOPO L'ALTA MAREA.#9UN'OMBRA ENORME PASSO'|AL LARGO. BALENA O|MOSTRO? NON LO SO.#3IL MARE RESPIRA. SERVE|PRECISIONE, NON FORZA.|COME UNA PINZA GIUSTA.#?AIUTAMI, SILVIA!|SONIA, TU COSA FAI?|E SE SBAGLIO?#3TI INSEGNO A FERMARE LA|BARRA NEL VERDE, TRE|VOLTE COME TRE MAREE.#9IO CONTO LE ONDE E TI|DICO QUANDO RESPIRARE.|RESTO CON VOI.#3SE SBAGLI, RIPROVI. LA|SABBIA PERDONA, IL BUIO|NO. PRONTA?#?PRONTA!|SPIEGA ANCORA|RESTO UN ATTIMO#3ALLORA: VERDE E' IL|BENE, FUORI E' LA|RISACCA. VIA!#3IL VERDE E' LA CALMA|TRA DUE ONDE. ASPETTA|QUEL MOMENTO.#9RESPIRA CON IL MARE.|POI PREMI. TI ASPETTIAMO!",
+    // 22 Storia Milena + Emma + Triglia (colline)
+    "9TI PORTA SULLE COLLINE|VENTOSE...#8WOW! L'AUTO DI MILENA!|EMMA, POSSO SALIRE|ANCH'IO, PER FAVORE?#6VRUUM... PASSEGGERI|A BORDO. DESTINAZIONE:|IL RICORDO DEL FARO.#?SALGO!|PERCHE' QUI?|TRIGLIA, HAI PAURA?#6SALITE. LA STRADA E'|LUNGA COME UNA STORIA.#8UN PO' HO PAURA DEL BUIO,|MA CON VOI MENO.#6DA RAGAZZA PORTAVO|MESSAGGI AL FARO.|SENZA LUCE LE RUOTE|SI FERMANO.#8LE BARCHE SI PERDONO...|L'HO SENTITO DIRE DA|TOMMY AL MERCATO.#6IL CRISTALLO NEL BOLIDE|E' UN PEZZO DI QUELLE|CORSE NOTTURNE.#?GUIDO IO!|GUIDIAMO INSIEME|HO PAURA DI CRASHARE#6IL VOLANTE E' TUO, EMMA.|TRIGLIA TIFA DAI SEDILI.#6INSIEME ALLORA: TU STERI,|IO SPIEGO LE CURVE.#8SE HAI PAURA, VAI PIANO.|LE MONETE ASPETTANO,|I MURI NO!#6REGOLE: SINISTRA E DESTRA|PER ACCELERARE, 5 MONETE,|BENZINA PIENA, NIENTE|SBATTIMENTI!#?CE LA FARO'!|RIPETI LE REGOLE|TRIGLIA, TIFA FORTE!#6MOTORE ACCESO. LA|COLLINA NON ASPETTA!#6SINISTRA, DESTRA, 5|MONETE, BENZINA, NO|CRASH. CHIARO?#8FORZA EMMA! FORZA!|SE VINCIAMO ACCENDIAMO|IL FARO PER TUTTI!",
+    // 23 Tommy
+    "7EHI, EMMA! LE RETI SONO|VUOTE SENZA IL FARO.#?HAI VISTO I CRISTALLI?|HAI PAURA DEL MOSTRO?|CIAO TOMMY!#7CLEO NE HA UNO IN|SPIAGGIA. MILENA CORRE|SULLE COLLINE CON L'ALTRO.#7IO HO PAURA SOLO DEL BUIO.|RIPORTA LA LUCE,|PER FAVORE.#7CIAO! SE SERVE UN PESCE|DOPO LA TEMPESTA, PASSA!",
+    // 24 Triglia
+    "8S-SCUSA... HAI SENTITO|IL MOSTRO NELLA NEBBIA?#?NON AVERE PAURA|L'HAI VISTO?|CHI SEI?#8TRIGLIA. MI NASCONDO|SOTTO IL LETTO QUANDO|TUONA. TU SEI CORAGGIOSA.#8SOLO UN'OMBRA ENORME...|POI E' SPARITA. FORSE|ERA UN SOGNO.#8SONO TRIGLIA! QUANDO IL|FARO SI ACCENDE,|FACCIO FESTA!",
+    // 25 Nonna Sonia
+    "9BUONGIORNO, CARA!|SONO NONNA SONIA,|GUARDIA DEL FARO.#?IL FARO E' VICINO?|HAI UN CRISTALLO?|A DOPO!#9SI! PROPRIO DIETRO DI ME.|CON 4 CRISTALLI LA PORTA|SI APRE.#9NO, MA ALEX, ZUZU, SILVIA|E MILENA SI. CORRI!#9A PRESTO, EMMA. LA NEBBIA|NON ASPETTA!",
+    // 26 Epilogo Alex (lungo + scelta)
+    "9GLI ENIGMI SVANISCONO|COME NEBBIA AL SOLE.#8HAI VISTO BENE, EMMA!|L'ULIVO E' CONTENTO.|LE FOGLIE BATTONO.#1HAI GLI OCCHI DEL|FARO. PRENDI IL|CRISTALLO. LA TEMPESTA|NON VINCE.#?GRAZIE, ALEX!|GRAZIE, POOH!|TORNERO' A TROVARVI#1UH UH. VAI, PRIMA CHE|LA NEBBIA SI INFITTISCA!#8TORNA QUANDO VUOI.|IL BOSCO RICORDA GLI|AMICI.#1IL BOSCO SARA' QUI.|TU PORTA LA LUCE.#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    // 27 Epilogo Zuzu
+    "9LA DANZA FINISCE, IL|RITMO RESTA NEL VENTO.#7CHE SPETTACOLO! IL BANCO|NON AVEVA MAI BATTUTO|COSI' FORTE.#2MIAO MIAO! SEI UNA STELLA|DI PIAZZA. PRENDI IL|CRISTALLO E CORRI!#?ERA MAGICO!|ANCORA UN PASSO?|CIAO A TUTTI!#2IL MAGICO E' PRATICARE.|ORA IL FARO HA BISOGNO|DI TE.#2LE ZAMPE SONO STANCHE.|UN'ALTRA VOLTA, MIAO!#7CIAO EMMA! PORTA PESCE|DI LUCE AL VILLAGGIO!#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    // 28 Epilogo Silvia
+    "9LA MAREA SI ALLINEA.|IL TESORO E' TUO.#9HO CONTATO LE ONDE.|ERANO DALLA TUA PARTE.#3SNIP! LA CONCHIGLIA E'|VUOTA, MA IL CUORE NO.|PORTA LUCE ALLA SPIAGGIA.#?PROMETTO, SILVIA!|GRAZIE SONIA!|CHE EMOZIONE!#3ALLORA CORRI, PRIMA CHE|LA MAREA CAMBI IDEA.#9IL SENTIERO DEL FARO|E' LIBERO. TI ACCOMPAGNO|COL PENSIERO.#3EMOZIONI LUCICICANTI!|TORNA A SCAVARE QUANDO|VUOI.#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    // 29 Epilogo Milena
+    "9IL BOLIDE SI FERMA SUL|CRINALE. ANIMA BRILLA|IN BASSO.#8ABBIAMO VINTO! HO URLATO|COSÌ FORTE CHE IL VENTO|E' SCAPPATO!#6CHE PILOTA, EMMA! QUESTO|CRISTALLO TORNI AL|FARO, COME I MIEI|MESSAGGI.#?ARRIVO AL TRAGUARDO!|GRAZIE AMICI!|UN ALTRO GIRO UN GIORNO#6IL TRAGUARDO E' LA LUCE.|VAI, PRIMA DEL BUIO.|VRUUM!#8GRAZIE A TE! QUANDO IL|FARO SI ACCENDE FACCIO|FESTA CON ERIKA!#6UN ALTRO GIRO, QUANDO|LA NEBBIA SARA' STORIA.|ORA CORRI!#9HAI OTTENUTO UN CRISTALLO|DELLA LAMPADA!",
+    // 30 Secondo incontro Alex (dopo rifiuto)
+    "1UH UH, DI NUOVO QUI?#?ORA SI, RACCONTAMI!|ANCORA NO|CHI SEI DI NUOVO?#1ALLORA APRI GLI OCCHI,|PICCOLA GUFO...#1UH UH, NESSUNA FRETTA.|IL CRISTALLO RESTA QUI.#1SONO ALEX, IL GUFO|SAGGIO DEL BOSCO!",
+    // 31 Secondo incontro Zuzu
+    "2MIAO? HAI CAMBIATO IDEA?#?BALLO CON TE!|NON ANCORA|PERCHE' DANZI?#2PERFETTO, TI RACCONTO|UNA STORIA DI MERCATO!#2MIAO... QUANDO VUOI.|LE ZAMPE ASPETTANO.#2PERCHE' IL MARE CANTAVA|STANOTTE! MIAO MIAO!",
+    // 32 Secondo incontro Silvia
+    "3SNIP! DI NUOVO SULLA|MIA SABBIA, EMMA?#?PRENDO IL TESORO!|LASCIA STARE|COSA FAI?#3TI PORTO SULLA SPIAGGIA|DI QUELLA NOTTE...#3SNIP... IL TESORO RESTA|MIO PER ORA.#3SCAVO BUCHE E COLLEZIONO|COSE LUCICICANTI!",
+    // 33 Secondo incontro Milena
+    "6VRUUM! PRONTA A SALIRE?#?GUIDO IO!|HO ANCORA PAURA|COS'E' UN BOLIDE?#6TI RACCONTO PERCHE'|CORRO SULLE COLLINE...#6VRUUM... TORNA QUANDO HAI|CORAGGIO DA PILOTA!#6LA MIA AUTO DA COLLINE!|VELOCE COME IL VENTO!"
+  ];
+
+  // ---------- GRAFICA ----------
+  // Framebuffer 120×120 di indici colore (stile ESP32), poi present() lo copia sul canvas
+  const cv = document.getElementById('g');
+  const cx = cv.getContext('2d');
+  const im = cx.createImageData(120, 120);
+  const b32 = new Uint32Array(im.data.buffer);
+  const fb = new Uint8Array(14400);
+
+  // Tasti: 0=su, 1=giù, 2=sinistra, 3=destra, 4=A
+  let K = [0, 0, 0, 0, 0];
+  let prs = [0, 0, 0, 0, 0]; // tasti premuti solo in questo frame
+  let fr = 0;                // contatore frame
+
+  // Primitive di disegno
+  const px = (x, y, c) => {
+    if (x >= 0 && y >= 0 && x < 120 && y < 120) fb[y * 120 + x] = c;
+  };
+  const rect = (x, y, w, h, c) => {
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) px(x + i, y + j, c);
+    }
+  };
+  // Sprite 8x8; sc=2 ingrandisce a 16x16 (strada e personaggi)
+  const spr = (s, x, y, sh = 0, sc = 1) => {
+    for (let j = 0; j < 8; j++) {
+      for (let i = 0; i < 8; i++) {
+        const c = parseInt(s[j * 9 + ((i + sh) & 7)], 16);
+        if (!c) continue;
+        if (sc === 1) px(x + i, y + j, c);
+        else rect(x + i * sc, y + j * sc, sc, sc, c);
+      }
+    }
+  };
+  const gl = (ch, x, y, c) => {
+    const g = CH.indexOf(ch);
+    if (g < 0) return;
+    for (let r = 0; r < 5; r++) {
+      const b = +FT[g * 6 + r];
+      for (let i = 0; i < 3; i++) {
+        if (b >> (2 - i) & 1) px(x + i, y + r, c);
+      }
+    }
+  };
+  const txt = (s, x, y, c) => {
+    for (let i = 0; i < s.length; i++) {
+      gl(s[i], x + i * 4 + 1, y + 1, 1); // ombra
+      gl(s[i], x + i * 4, y, c);
+    }
+  };
+  const ml = (s, x, y, c, n = 999) => {
+    let a = 0, b = 0;
+    for (let i = 0; i < s.length && i < n; i++) {
+      if (s[i] === '|') {
+        a = 0;
+        b++;
+      } else {
+        gl(s[i], x + 4 * a++, y + 7 * b, c);
+      }
+    }
+  };
+  const ell = (X, Y, a, b, c) => {
+    for (let y = -b; y <= b; y++) {
+      for (let x = -a; x <= a; x++) {
+        if (x * x * b * b + y * y * a * a <= a * a * b * b) px(X + x, Y + y, c);
+      }
+    }
+  };
+  const rnd = n => Math.floor(Math.random() * n);
+
+  // Copia il framebuffer sul canvas
+  function present() {
+    for (let i = 0; i < 14400; i++) b32[i] = PAL[fb[i]];
+    cx.putImageData(im, 0, 0);
+  }
+
+  // ---------- STATO DI GIOCO ----------
+  // ---------- STATO DI PARTITA (dentro FARO) ----------
+  // mode:  0 = camminata sulla mappa
+  //        1 = dialogo (testo / scelte)
+  //        2 = minigioco
+  //        3 = schermata scegli livello
+  // scene: 0 = normale, 1 = cinematico del faro (finale)
+  // got[0] = missione ricevuta da Erika; got[1..4] = cristalli presi
+  // cnt = quanti cristalli hai (vittoria faro a 4)
+  // storyLoc: 0 hub, 1 bosco, 2 piazza, 3 spiaggia, 4 colline
+  // pst = codice "dopo il dialogo" passato a after() (es. 11-14 storia, 31-34 minigioco, 40 menu)
+  let mode, scene, ux, uy, fx, fy, mcd, got, met, cnt, pg, pi, ci, pst, mg, mt, mm = "", mc, rq, sel, seq, ph, si, ip, lit = -1, lt, cp, cdr, sp, zx, hits, et = 0;
+  let camX = 0;
+  // storyLoc: 0 hub, 1 bosco, 2 piazza, 3 spiaggia, 4 colline
+  let storyLoc = 0;
+  let lvSel = 0; // voce selezionata nel menu livelli
+  // Scelte dialogo
+  let chOn = false, chOpts = [], chSel = 0, chPick = -1;
+  // Minigioco guida (Milena)
+  let carX, carY, carVX, carVY, fuel, coins, dcam, ditems, dneed;
+
+  // ---------- LIVELLI (menu di selezione) ----------
+  // id 1-4 = personaggi con cristallo, id 5 = faro finale (serve cnt===4)
+  // label/sub = testi nel menu, spr = indice sprite SP da mostrare a lato
+  const LVL = [
+    { id: 1, label: "1  ALEX", sub: "BOSCO 100 ACRI", spr: 9 },
+    { id: 2, label: "2  ZUZU", sub: "PIAZZA DEL MERCATO", spr: 10 },
+    { id: 3, label: "3  SILVIA", sub: "SPIAGGIA D'ARGENTO", spr: 11 },
+    { id: 4, label: "4  MILENA", sub: "COLLINE VENTOSE", spr: 12 },
+    { id: 5, label: "5  FARO", sub: "FINALE", spr: 6 }
+  ];
+
+  // ---------- SCENARI DI STORIA (sfondo mentre parli nel livello) ----------
+  // sky/mid/ground/water = indici colore PAL del gioco (vedi lista colori sopra)
+  // companion = sprite del personaggio del livello, local = NPC del posto
+  // ground del bosco = 11 (verde chiaro): cambia qui per altro colore terreno
+  const LOCS = [
+    null,
+    { title: "LIV.1 BOSCO", sky: 1, mid: 3, ground: 11, water: 0, companion: 9, local: 16, localName: "POOH" },
+    { title: "LIV.2 PIAZZA", sky: 12, mid: 5, ground: 2, water: 0, companion: 10, local: 13, localName: "TOMMY" },
+    { title: "LIV.3 SPIAGGIA", sky: 1, mid: 12, ground: 10, water: 12, companion: 11, local: 15, localName: "NONNA SONIA" },
+    { title: "LIV.4 COLLINE", sky: 1, mid: 4, ground: 5, water: 0, companion: 12, local: 14, localName: "TRIGLIA" }
+  ];
+
+  // ---------- LOGICA ----------
+  // Avvia un dialogo (copione i). p = azione da eseguire a fine dialogo.
+  function say(i, p) {
+    pg = SC[i].split('#');
+    pi = 0;
+    ci = 0;
+    pst = p;
+    chOn = false;
+    chOpts = [];
+    chSel = 0;
+    chPick = -1;
+    mode = 1;
+  }
+
+  // Reset completo della partita
+  function reset() {
+    ux = 2;
+    uy = GROUND;
+    fx = 1;
+    fy = 0;
+    mcd = 0;
+    got = [0, 0, 0, 0, 0];
+    met = [0, 0, 0, 0, 0]; // parlato al guardiano (anche se hai rifiutato)
+    cnt = 0;
+    scene = 0;
+    et = 0;
+    camX = 0;
+    storyLoc = 0;
+    lvSel = 0;
+    mode = 0;
+    say(0, 0);
+  }
+
+  // Salvataggio progresso (localStorage). In dialogo/minigioco si salva la posizione hub.
+  const SAVE_KEY = 'pixelplay_faro_v1';
+  function hasSave() {
+    try { return !!localStorage.getItem(SAVE_KEY); } catch (e) { return false; }
+  }
+  function save() {
+    try {
+      const data = {
+        got: got.slice(),
+        met: met.slice(),
+        cnt,
+        ux, uy, fx, fy,
+        camX,
+        // se sei in dialogo/minigioco, al caricamento torni sull'hub
+        mode: (mode === 1 || mode === 2) ? 0 : mode,
+        storyLoc: (mode === 1 || mode === 2) ? 0 : storyLoc,
+        scene: 0,
+        lvSel
+      };
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function load() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      got = Array.isArray(data.got) ? data.got.slice(0, 5) : [0, 0, 0, 0, 0];
+      while (got.length < 5) got.push(0);
+      met = Array.isArray(data.met) ? data.met.slice(0, 5) : [0, 0, 0, 0, 0];
+      while (met.length < 5) met.push(0);
+      cnt = data.cnt | 0;
+      ux = data.ux | 0;
+      uy = data.uy != null ? data.uy : GROUND;
+      fx = data.fx || 1;
+      fy = data.fy || 0;
+      camX = data.camX | 0;
+      mode = data.mode === 3 ? 3 : 0;
+      storyLoc = data.storyLoc | 0;
+      scene = 0;
+      et = 0;
+      lvSel = data.lvSel | 0;
+      mcd = 0;
+      chOn = false;
+      chOpts = [];
+      chSel = 0;
+      chPick = -1;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Apri menu livelli (hub)
+  function openLevels() {
+    storyLoc = 0;
+    mode = 3;
+    lvSel = 0;
+  }
+
+  // Entra in un livello (1-4 personaggio, 5 faro)
+  function enterLevel(id) {
+    if (id === 5) {
+      if (cnt < 4) {
+        say(13, 60);
+      } else {
+        scene = 1;
+        et = 0;
+        storyLoc = 0;
+        say(15, 50);
+      }
+      return;
+    }
+    // Livello gia' completato: breve dialogo nel luogo, poi menu
+    if (got[id]) {
+      storyLoc = id;
+      say(id === 4 ? 18 : 9 + id, 40);
+      return;
+    }
+    // Nuovo livello: primo incontro oppure dialogo di "ci riprovi?"
+    storyLoc = id;
+    if (met[id]) {
+      // Gia' parlato (anche rifiutando): dialogo breve di secondo incontro
+      say(29 + id, 10 + id); // SC 30-33
+    } else {
+      met[id] = 1;
+      say(id === 4 ? 16 : 3 + id, 10 + id);
+    }
+  }
+
+  // Dopo un dialogo:
+  // 11-14 = storia del livello, 31-34 = minigioco, 40/60/70 = menu livelli
+  function after(p) {
+    if (p >= 11 && p <= 14) {
+      storyLoc = p - 10;
+      say(19 + (p - 11), 31 + (p - 11));
+    } else if (p >= 31 && p <= 34) {
+      mgStart(p - 30);
+    } else if (p === 30) {
+      storyLoc = 0;
+      say(14, 60);
+    } else if (p === 40 || p === 60 || p === 70) {
+      // 70 = rifiuto sfida: esci dallo scenario e riapri la scelta livelli
+      storyLoc = 0;
+      openLevels();
+    } else if (p === 50) {
+      storyLoc = 0;
+      reset();
+    } else {
+      // dialoghi secondari / annullati: torna sempre sulla mappa hub
+      storyLoc = 0;
+    }
+  }
+
+  // Vittoria livello: epilogo nel luogo, poi menu (o avviso tutti i cristalli)
+  function win(n) {
+    got[n] = 1;
+    cnt++;
+    storyLoc = n;
+    say(25 + n, cnt === 4 ? 30 : 40);
+  }
+
+  // Dialogo: testo a macchina da scrivere + menu scelte (?op1|op2|op3)
+  function dlg() {
+    const page = pg[pi];
+    // --- Menu risposte del giocatore ---
+    if (page[0] === '?') {
+      if (!chOn) {
+        chOn = true;
+        chOpts = page.slice(1).split('|');
+        chSel = 0;
+      }
+      if (prs[0]) chSel = (chSel + chOpts.length - 1) % chOpts.length;
+      if (prs[1]) chSel = (chSel + 1) % chOpts.length;
+      if (prs[4]) {
+        chPick = chSel;
+        chOn = false;
+        // Prima opzione = accetta missione/minigioco; altre annullano pst 11-14
+        // Rifiuto sfida: torna al menu livelli (non restare sullo scenario)
+        if (pst > 10 && pst < 15 && chPick !== 0) pst = 70;
+        // Salta alla pagina di risposta NPC corrispondente
+        pi = pi + 1 + chPick;
+        ci = 0;
+      }
+      return;
+    }
+    // --- Testo normale ---
+    const t = page.slice(1);
+    if (ci < t.length) {
+      ci++;
+      // Suono battitura (salta spazi e a-capo |)
+      const ch = t[ci - 1];
+      if (ch && ch !== ' ' && ch !== '|') typeSnd();
+    }
+    if (prs[4]) {
+      if (ci < t.length) {
+        ci = t.length;
+      } else {
+        // Se abbiamo appena mostrato una risposta a una scelta, salta le altre risposte
+        if (chPick >= 0) {
+          // Trova quanti ? c'erano: dopo un blocco scelte+risposte, continua se c'è altro
+          // Le risposte sono chOpts.length pagine consecutive dopo il ?
+          // Pi punta già a una risposta: salta fino a dopo l'ultima risposta del blocco
+          // Ricerca all'indietro del ?
+          let q = pi - 1 - chPick;
+          const nOpt = pg[q].slice(1).split('|').length;
+          pi = q + 1 + nOpt;
+          chPick = -1;
+          ci = 0;
+          if (pi >= pg.length) {
+            mode = 0;
+            after(pst);
+          }
+          return;
+        }
+        if (++pi >= pg.length) {
+          mode = 0;
+          after(pst);
+        } else {
+          ci = 0;
+          // Se la prossima pagina è una scelta, prepara il menu
+          if (pg[pi][0] === '?') {
+            chOn = true;
+            chOpts = pg[pi].slice(1).split('|');
+            chSel = 0;
+          }
+        }
+      }
+    }
+  }
+
+  // --- Collisioni ---
+  // Solidi di mappa: acqua, alberi, case, faro. Gli NPC NON sono solidi (oltrepassabili).
+  function inBounds(x, y) {
+    return x >= 0 && y >= 0 && x < MAP_W && y < MAP_H;
+  }
+  function solid(x, y) {
+    return !inBounds(x, y) || "~THlL".indexOf(MAP[y][x]) >= 0;
+  }
+  function free(x, y) {
+    return !solid(x, y);
+  }
+  // Indice NPC sulla casella, o -1
+  function npcAt(x, y) {
+    return N.findIndex(m => m[0] === x && m[1] === y);
+  }
+  // NPC vicino: stessa casella, oppure adiacente a sinistra/destra (solo orizzontale)
+  function nearestNpc() {
+    let n = npcAt(ux, uy);
+    if (n >= 0) return n;
+    n = npcAt(ux + fx, uy);
+    if (n >= 0) return n;
+    n = npcAt(ux - 1, uy);
+    if (n >= 0) return n;
+    n = npcAt(ux + 1, uy);
+    if (n >= 0) return n;
+    return -1;
+  }
+  // Porta del faro raggiungibile (davanti o adiacente sulla riga di terra)
+  function nearFaro() {
+    const candidates = [
+      [ux + fx, uy],
+      [ux + 1, uy],
+      [ux - 1, uy],
+      [ux, uy]
+    ];
+    return candidates.some(([x, y]) => inBounds(x, y) && MAP[y][x] === 'L');
+  }
+
+  // Dialoghi hub (Erika apre i livelli; altri NPC secondari sulla mappa)
+  // All'inizio (prima della missione) Emma puo' parlare solo con Erika.
+  function talkTo(n) {
+    if (!got[0] && n !== 0) {
+      pg = ["9PRIMA PARLA CON ERIKA!|E' NEL VILLAGGIO,|VERSO SINISTRA."];
+      pi = 0;
+      ci = 0;
+      pst = 0;
+      chOn = false;
+      chOpts = [];
+      chSel = 0;
+      chPick = -1;
+      mode = 1;
+      return;
+    }
+    if (n === 0) {
+      if (!got[0]) {
+        got[0] = 1;
+        say(1, 60); // missione + poi menu livelli
+      } else if (cnt === 4) {
+        say(3, 60);
+      } else {
+        say(2, 60); // promemoria e di nuovo livelli
+      }
+    } else if (n >= 1 && n <= 4) {
+      enterLevel(n);
+    } else if (n === 5) say(23, 0);
+    else if (n === 6) say(24, 0);
+    else if (n === 7) say(25, 0);
+  }
+
+  // Input menu selezione livelli
+  function levelMenu() {
+    if (prs[0]) lvSel = (lvSel + LVL.length - 1) % LVL.length;
+    if (prs[1]) lvSel = (lvSel + 1) % LVL.length;
+    if (prs[4]) enterLevel(LVL[lvSel].id);
+    if (prs[2] || prs[3]) { /* sinistra/destra ignorate */ }
+  }
+
+  // Movimento hub: SOLO sinistra/destra, UN PASSO ALLA VOLTA.
+  // Si muove solo al momento della pressione (prs), non tenendo premuto.
+  // Rilascia e ripremi per fare un altro passo. Su/giu non cambiano uy.
+  function walk() {
+    let dx = 0;
+    if (prs[2]) dx = -1;       // sinistra: un passo
+    else if (prs[3]) dx = 1;   // destra: un passo
+
+    if (dx) {
+      fx = dx;
+      fy = 0;
+      // Collisione solo con tile solidi; gli NPC si attraversano
+      if (free(ux + dx, uy)) ux += dx;
+    }
+    mcd = 0;
+
+    // Camera: centra il giocatore, limitata ai bordi della mappa
+    camX = Math.max(0, Math.min(MAP_W - VIS, ux - (VIS >> 1)));
+
+    // Interazione con A: NPC vicino, altrimenti porta del faro
+    if (prs[4]) {
+      const n = nearestNpc();
+      if (n >= 0) {
+        talkTo(n);
+      } else if (nearFaro()) {
+        if (cnt === 4) {
+          scene = 1;
+          et = 0;
+          say(15, 50);
+        } else {
+          say(13, 0);
+        }
+      }
+    }
+  }
+
+  // ---------- MINIGIOCHI ----------
+  // Chiamati da after() con codici 31-34 dopo le storie di livello.
+  // mg = 1 enigmi Alex (cambia RQ/RC per nuovi indovinelli)
+  // mg = 2 memoria Zuzu (lunghezza sequenza in newSeq)
+  // mg = 3 tempismo Cleo (hits necessari e sp velocita')
+  // mg = 4 guida Milena (dneed monete, fuel, groundY per le colline)
+  function newSeq() {
+    seq = [rnd(4), rnd(4), rnd(4), rnd(4)];
+    ph = 0;
+    si = 0;
+    mt = 30;
+    lit = -1;
+  }
+
+  // Altezza del terreno ondulato (mondo X)
+  function groundY(wx) {
+    return 72 + Math.sin(wx / 18) * 14 + Math.sin(wx / 7) * 7;
+  }
+
+  function driveReset() {
+    carX = 30;
+    carY = groundY(30) - 7;
+    carVX = 1.2;
+    carVY = 0;
+    fuel = 100;
+    coins = 0;
+    dcam = 0;
+    dneed = 5;
+    ditems = [];
+    for (let i = 0; i < 24; i++) {
+      const x = 70 + i * 36 + rnd(12);
+      ditems.push({ x, kind: i % 6 === 0 ? 1 : 0, taken: false }); // 0 moneta, 1 tanica
+    }
+    mt = 0;
+    mm = "";
+  }
+
+  function mgStart(n) {
+    mode = 2;
+    mg = n;
+    mt = 0;
+    mm = "";
+    if (n === 1) {
+      rq = 0;
+      sel = 0;
+    }
+    if (n === 2) newSeq();
+    if (n === 3) {
+      hits = 0;
+      sp = 1.6;
+      cp = 0;
+      cdr = 1;
+      zx = rnd(75);
+    }
+    if (n === 4) driveReset();
+  }
+
+  function mgu() {
+    if (mg === 1) {
+      // Enigmi
+      if (mt > 0) {
+        if (--mt === 0 && rq === 2) win(1);
+        return;
+      }
+      if (prs[0]) sel = (sel + 2) % 3;
+      if (prs[1]) sel = (sel + 1) % 3;
+      if (prs[4]) {
+        if (sel === RC[rq]) {
+          rq++;
+          sel = 0;
+          mm = "GIUSTO!";
+          mc = 11;
+        } else {
+          mm = "NO, RIPROVA!";
+          mc = 8;
+        }
+        mt = 36;
+      }
+    } else if (mg === 2) {
+      // Memoria (danza del gatto)
+      if (ph > 0 && lit >= 0 && --lt <= 0) lit = -1;
+      if (ph === 0) {
+        if (--mt <= 0) {
+          if (lit < 0) {
+            lit = seq[si];
+            mt = 22;
+          } else {
+            lit = -1;
+            mt = 10;
+            if (++si >= 4) {
+              ph = 1;
+              ip = 0;
+              mt = 0;
+            }
+          }
+        }
+      } else if (ph === 1) {
+        for (let d = 0; d < 4; d++) {
+          if (prs[d]) {
+            lit = d;
+            lt = 6;
+            if (seq[ip] === d) {
+              if (++ip === 4) {
+                ph = 3;
+                mt = 30;
+                mm = "BRAVA!";
+                mc = 11;
+              }
+            } else {
+              ph = 2;
+              mt = 40;
+              mm = "SBAGLIATO!";
+              mc = 8;
+            }
+            break;
+          }
+        }
+      } else if (--mt <= 0) {
+        if (ph === 2) newSeq();
+        else win(2);
+      }
+    } else if (mg === 3) {
+      // Tempismo (tesoro di Cleo)
+      if (mt > 0) {
+        if (--mt === 0 && hits === 3) win(3);
+        return;
+      }
+      cp += sp * cdr;
+      if (cp >= 89) {
+        cp = 89;
+        cdr = -1;
+      }
+      if (cp <= 0) {
+        cp = 0;
+        cdr = 1;
+      }
+      if (prs[4]) {
+        const c = cp + 1;
+        if (c >= zx && c <= zx + 18) {
+          hits++;
+          sp += 0.6;
+          mm = "BELLO!";
+          mc = 11;
+          zx = rnd(75);
+        } else {
+          mm = "MANCATO!";
+          mc = 8;
+        }
+        mt = hits === 3 ? 36 : 22;
+      }
+    } else if (mg === 4) {
+      // Guida: sinistra/destra = gas, monete, benzina, colline
+      if (mt > 0) {
+        if (--mt === 0) {
+          if (coins >= dneed) win(4);
+          else driveReset();
+        }
+        return;
+      }
+      let gas = 0;
+      if (K[2]) gas = -1;
+      if (K[3]) gas = 1;
+      if (gas) {
+        carVX += gas * 0.18;
+        fuel -= 0.22;
+      }
+      carVX *= 0.985;
+      carVY += 0.14;
+      carX += carVX;
+      carY += carVY;
+      if (carX < 10) {
+        carX = 10;
+        carVX = Math.abs(carVX) * 0.5;
+      }
+      const gy = groundY(carX);
+      if (carY >= gy - 6) {
+        if (carVY > 2.8) {
+          mm = "CRASH!";
+          mc = 8;
+          mt = 40;
+          return;
+        }
+        carY = gy - 6;
+        carVY *= -0.25;
+        carVX *= 0.92;
+      }
+      dcam = carX - 40;
+      for (let i = 0; i < ditems.length; i++) {
+        const it = ditems[i];
+        if (it.taken) continue;
+        const iy = groundY(it.x) - (it.kind ? 14 : 12);
+        if (Math.abs(it.x - carX) < 8 && Math.abs(iy - carY) < 10) {
+          it.taken = true;
+          if (it.kind) {
+            fuel = Math.min(100, fuel + 35);
+            mm = "BENZINA!";
+            mc = 11;
+          } else {
+            coins++;
+            mm = "MONETA!";
+            mc = 10;
+          }
+        }
+      }
+      if (fuel <= 0) {
+        mm = "SENZA BENZINA!";
+        mc = 8;
+        mt = 40;
+        return;
+      }
+      if (coins >= dneed) {
+        mm = "ARRIVO!";
+        mc = 11;
+        mt = 36;
+      }
+    }
+  }
+
+  // ---------- DISEGNO ----------
+  function arrow(d, x, y, c) {
+    for (let k = 0; k < 6; k++) {
+      const w = 2 * k + 1;
+      if (d === 0) rect(x - k, y - 3 + k, w, 1, c);
+      else if (d === 1) rect(x - k, y + 3 - k, w, 1, c);
+      else if (d === 2) rect(x - 3 + k, y - k, 1, w, c);
+      else rect(x + 3 - k, y - k, 1, w, c);
+    }
+  }
+
+  function drawMG() {
+    fb.fill(1);
+    if (mg === 1) {
+      const q = Math.min(rq, 1);
+      txt("ENIGMA " + (q + 1) + " DI 2", 4, 4, 10);
+      ml(RQ[q][0], 4, 18, 7);
+      for (let i = 0; i < 3; i++) {
+        if (i === sel) txt(">", 4, 54 + i * 12, 10);
+        txt(RQ[q][i + 1], 12, 54 + i * 12, i === sel ? 10 : 6);
+      }
+    } else if (mg === 2) {
+      txt("DANZA DEL GATTO", 4, 4, 10);
+      [[49, 21], [49, 69], [25, 45], [73, 45]].forEach((p, d) => {
+        const on = lit === d;
+        rect(p[0], p[1], 22, 22, on ? [8, 12, 11, 10][d] : 5);
+        arrow(d, p[0] + 11, p[1] + 11, on ? 1 : 6);
+      });
+      txt(ph === 0 ? "GUARDA..." : ph === 1 ? "TOCCA A TE!" : "", 4, 100, 7);
+    } else if (mg === 3) {
+      txt("TESORO DI SILVIA", 4, 4, 10);
+      txt("COLPI " + hits + " DI 3", 4, 16, 7);
+      spr(SP[11], 56, 34);
+      rect(14, 58, 92, 10, 5);
+      rect(14 + zx, 58, 18, 10, 11);
+      rect(14 + (cp | 0), 54, 3, 18, 10);
+      txt("PREMI A NEL VERDE", 4, 90, 6);
+    } else if (mg === 4) {
+      // Colline, cielo, auto, monete, taniche
+      for (let x = 0; x < 120; x++) {
+        const wx = x + dcam;
+        const gy = groundY(wx) | 0;
+        for (let y = 0; y < 120; y++) {
+          let c;
+          if (y < gy) c = y < gy - 40 ? 1 : 12; // cielo / orizzonte
+          else if (y < gy + 3) c = 11; // erba
+          else if (y < gy + 10) c = 4; // terra
+          else c = ((x + (y >> 2) + (fr >> 2)) & 8) ? 2 : 5; // sottosuolo
+          px(x, y, c);
+        }
+      }
+      for (let i = 0; i < ditems.length; i++) {
+        const it = ditems[i];
+        if (it.taken) continue;
+        const sx = (it.x - dcam) | 0;
+        if (sx < -4 || sx > 124) continue;
+        const sy = (groundY(it.x) - (it.kind ? 14 : 12)) | 0;
+        if (it.kind) {
+          rect(sx - 2, sy - 4, 5, 7, 8);
+          rect(sx - 1, sy - 6, 3, 2, 7);
+        } else {
+          ell(sx, sy, 3, 3, 10);
+          ell(sx, sy, 1, 1, 7);
+        }
+      }
+      const cx = (carX - dcam) | 0;
+      const cy = carY | 0;
+      rect(cx - 7, cy - 3, 14, 6, 8);
+      rect(cx - 5, cy - 6, 8, 4, 12);
+      rect(cx - 6, cy + 2, 4, 3, 5);
+      rect(cx + 2, cy + 2, 4, 3, 5);
+      rect(cx - 4, cy - 5, 3, 2, 7);
+      txt("MONETE " + coins + "/" + dneed, 4, 4, 10);
+      rect(4, 14, 42, 5, 5);
+      rect(4, 14, Math.max(0, fuel * 0.42) | 0, 5, fuel < 25 ? 8 : 11);
+      txt("FUEL", 48, 14, 7);
+      txt("<> GUIDA", 4, 112, 6);
+    }
+    if (mt > 0 && mm) txt(mm, 60 - mm.length * 2, 107, mc);
+  }
+
+  // Menu selezione livelli (ogni livello = un personaggio)
+  function drawLevels() {
+    fb.fill(1);
+    rect(0, 0, 120, 14, 2);
+    txt("SCEGLI IL LIVELLO", 8, 4, 10);
+    txt("CRISTALLI " + cnt + "/4", 8, 16, 7);
+    for (let i = 0; i < LVL.length; i++) {
+      const L = LVL[i];
+      const y = 28 + i * 16;
+      const on = i === lvSel;
+      const done = L.id <= 4 ? got[L.id] : cnt === 4;
+      const locked = L.id === 5 && cnt < 4;
+      if (on) rect(4, y - 2, 112, 14, 2);
+      spr(SP[L.spr], 8, y - 2, 0, 1);
+      txt(L.label, 22, y, on ? 10 : locked ? 5 : 7);
+      const mark = locked ? "???" : done ? "OK!" : ">>>";
+      txt(mark, 90, y, done ? 11 : locked ? 5 : 8);
+      if (on) txt(L.sub, 22, y + 7, 6);
+    }
+    txt("A: ENTRA  SU/GIU", 8, 112, 6);
+  }
+
+  // Scenario dedicato durante storia / epilogo di un minigioco
+  function drawStory() {
+    const L = LOCS[storyLoc];
+    if (!L) return;
+    const bob = fr >> 4 & 1;
+    // Cielo
+    for (let y = 0; y < 48; y++) {
+      for (let x = 0; x < 120; x++) px(x, y, L.sky);
+    }
+    // Fascia mediana (alberi/case/colline stilizzate)
+    for (let y = 48; y < 72; y++) {
+      for (let x = 0; x < 120; x++) px(x, y, L.mid);
+    }
+    // Terreno
+    for (let y = 72; y < 100; y++) {
+      for (let x = 0; x < 120; x++) px(x, y, L.ground);
+    }
+    // Acqua / dettaglio basso
+    for (let y = 100; y < 120; y++) {
+      for (let x = 0; x < 120; x++) {
+        const c = L.water ? L.water : L.ground;
+        px(x, y, c === 12 && ((x + (fr >> 3)) & 4) ? 1 : c);
+      }
+    }
+    // Elementi d'ambiente per luogo
+    if (storyLoc === 1) {
+      // Alberi a sinistra / centro
+      spr(SP[3], 4, 56, 0, 2);
+      spr(SP[3], 28, 52, 0, 2);
+      // Ulivo protetto da Pooh: estrema destra (sfondo)
+      spr(SP[17], 100, 44, 0, 2);
+      spr(SP[17], 104, 40, 0, 2);
+    } else if (storyLoc === 2) {
+      // Case / bancarelle
+      spr(SP[4], 16, 48, 0, 2);
+      spr(SP[4], 80, 48, 0, 2);
+      rect(50, 64, 20, 12, 4);
+    } else if (storyLoc === 3) {
+      // Conchiglie / schiuma
+      for (let i = 0; i < 6; i++) ell(12 + i * 18, 96 + (i & 1), 3, 2, 7);
+    } else if (storyLoc === 4) {
+      // Strada sulle colline
+      rect(0, 78, 120, 6, 2);
+      rect(20, 60, 16, 20, 5);
+      rect(90, 56, 18, 24, 5);
+    }
+    // Titolo luogo
+    rect(0, 0, 120, 11, 1);
+    txt(L.title, 4, 3, 10);
+    // Personaggi: Emma, compagno della storia, NPC del posto
+    spr(SP[7], 20, 72 - bob, 0, 2);           // Emma
+    spr(SP[L.companion], 52, 72 - bob, 0, 2); // Alex/Zuzu/Silvia/Milena
+    spr(SP[L.local], 84, 72 - bob, 0, 2);     // NPC del posto
+    // Etichette piccole
+    txt("EMMA", 18, 64, 7);
+  }
+
+  // Disegna la mappa (tile 16x16, canvas resta 120x120)
+  function drawMap() {
+    const bob = fr >> 4 & 1;
+    for (let y = 0; y < MAP_H; y++) {
+      for (let sx = 0; sx < VIS; sx++) {
+        const mx = sx + camX;
+        if (mx >= 0 && mx < MAP_W) {
+          const t = TS.indexOf(MAP[y][mx]);
+          spr(SP[t], sx * TSZ, y * TSZ, t === 1 ? (fr >> 5 & 1) * 4 : 0, 2);
+        }
+      }
+    }
+
+    // NPC a scala 2x
+    N.forEach((n, i) => {
+      const sx = n[0] - camX;
+      if (sx >= -1 && sx < VIS) {
+        spr(SP[n[2]], sx * TSZ, n[1] * TSZ - bob, 0, 2);
+        // ! solo su Erika all'inizio; poi anche sui 4 guardiani dei cristalli
+        if (i === 0 && !got[0]) {
+          txt("!", sx * TSZ + 6, n[1] * TSZ - 8 + (fr >> 3 & 1), 10);
+        } else if (got[0] && i >= 1 && i <= 4 && !got[i]) {
+          txt("!", sx * TSZ + 6, n[1] * TSZ - 8 + (fr >> 3 & 1), 10);
+        }
+      }
+    });
+
+    if (cnt === 4) {
+      const lx = FARO_X - camX;
+      if (lx >= 0 && lx < VIS) {
+        txt("!", lx * TSZ + 6, FARO_Y * TSZ - 8, 10);
+      }
+    }
+
+    // Emma a scala 2x
+    const px = ux - camX;
+    spr(SP[7], px * TSZ, uy * TSZ - bob, 0, 2);
+
+    // Barra cristalli (4)
+    rect(0, 0, 36, 8, 1);
+    for (let i = 1; i < 5; i++) {
+      const c = got[i] ? 10 : 5;
+      const x = i * 8 - 6;
+      rect(x + 1, 1, 4, 6, c);
+      rect(x, 2, 6, 4, c);
+    }
+  }
+
+  // Scena finale (balena Enrico)
+  function drawEnd() {
+    fb.fill(1);
+    // Stelle
+    for (let i = 0; i < 22; i++) {
+      px((i * 37 + 11) % 120, (i * 23 + 5) % 52, (fr + i * 5 >> 4 & 3) ? 7 : 6);
+    }
+    // Luna
+    ell(20, 40, 6, 6, 7);
+    ell(23, 38, 5, 5, 1);
+    // Mare
+    rect(0, 78, 120, 42, 12);
+    // Fascio del faro
+    for (let x = 0; x < 104; x++) {
+      const h = (105 - x) / 7 | 0;
+      for (let y = 50 - h; y <= 50 + h; y++) {
+        if ((x + y + (fr >> 2) & 1) === 0) px(x, y, 10);
+      }
+    }
+    // Faro
+    for (let i = 0; i < 4; i++) rect(106, 54 + i * 6, 8, 6, i % 2 ? 7 : 8);
+    rect(105, 47, 10, 7, 1);
+    rect(107, 48, 6, 5, 10);
+    rect(104, 44, 12, 3, 8);
+    rect(108, 41, 4, 3, 8);
+    // Balena
+    const wx = Math.min(36, -26 + (et >> 1));
+    const wy = 82 + (fr >> 4 & 1);
+    ell(wx, wy, 22, 10, 13);
+    ell(wx - 26, wy - 3, 5, 3, 13);
+    rect(wx + 13, wy - 3, 2, 2, 1);
+    rect(wx + 14, 68, 1, 6, 7);
+    rect(wx + 11, 67, 1, 3, 7);
+    rect(wx + 17, 67, 1, 3, 7);
+    // Onde
+    rect(0, 92, 120, 28, 12);
+    for (let x = (fr >> 3 & 1) * 3; x < 120; x += 6) rect(x, 95, 3, 1, 7);
+    for (let x = 3; x < 120; x += 8) rect(x, 104, 3, 1, 7);
+  }
+
+  // Riquadro dialogo (testo o menu scelte)
+  function drawDlg() {
+    const t = pg[pi];
+    const by = 2;
+    if (t[0] === '?' || chOn) {
+      // Menu: su/giu per scegliere, A per confermare
+      const opts = chOn ? chOpts : t.slice(1).split('|');
+      const h = 12 + opts.length * 10;
+      rect(1, by - 1, 118, h + 2, 7);
+      rect(2, by, 116, h, 1);
+      txt("EMMA", 6, by + 3, 10);
+      for (let i = 0; i < opts.length; i++) {
+        const y = by + 12 + i * 10;
+        const on = i === chSel;
+        if (on) rect(4, y - 1, 112, 9, 2);
+        txt((on ? "> " : "  ") + opts[i], 6, y, on ? 10 : 6);
+      }
+      return;
+    }
+    const d = +t[0];
+    // Nome parlante: in bosco l'indice 8 è Pooh (orsetto dell'ulivo)
+    let speaker = d < 10 ? NM[d] : null;
+    if (storyLoc === 1 && d === 8) speaker = "POOH";
+    // Altezza dinamica: nome (~9px) + righe da 7px + margine basso
+    const body = t.slice(1);
+    const nLines = body.split('|').length;
+    const textY = speaker ? 11 : 7;
+    const h = Math.max(32, textY + nLines * 7 + 5);
+    rect(1, by - 1, 118, h + 2, 7);
+    rect(2, by, 116, h, 1);
+    if (speaker) txt(speaker, 6, by + 3, 10);
+    ml(body, 6, by + textY, 7, ci);
+    if (ci >= t.length - 1 && (fr >> 3 & 1)) gl(">", 111, by + h - 7, 10);
+  }
+
+  // Loop principale del gioco (~30 fps)
+  function tick() {
+    fr++;
+    if (scene) et++;
+
+    if (mode === 1) dlg();
+    else if (mode === 2) mgu();
+    else if (mode === 3) levelMenu();
+    else walk();
+
+    if (mode === 2) drawMG();
+    else if (mode === 3) drawLevels();
+    else {
+      if (scene) drawEnd();
+      else if (storyLoc) drawStory();
+      else drawMap();
+      if (mode === 1) drawDlg();
+    }
+
+    // Traccia musicale per luogo / modalità
+    // 0 hub, 1 minigiochi, 2 finale, 3 bosco, 4 piazza, 5 spiaggia, 6 colline
+    if (scene) mus = 2;
+    else if (mode === 2) mus = 1;
+    else if (storyLoc >= 1 && storyLoc <= 4) mus = 2 + storyLoc;
+    else mus = 0;
+    present();
+    prs = [0, 0, 0, 0, 0];
+  }
+
+  // ========== MUSICA (un oscillatore square-wave) ==========
+  // TR[i] = melodia i. Ogni carattere e' un "passo" ritmico:
+  //   a-z = nota (a grave ... z acuta), secondo la scala usata in snd()
+  //   -   = tieni la nota precedente
+  //   .   = pausa (silenzio)
+  // ST[i] = durata di un passo in millisecondi (piu' alto = piu' lento)
+  // Indici: 0 hub, 1 minigiochi, 2 finale, 3 bosco, 4 piazza, 5 spiaggia, 6 colline
+  // Per cambiare una canzone: riscrivi la stringa in TR e/o il tempo in ST.
+  const TR = [
+    "e-h-m-h-j-m-q-m-f-j-m-j-h-l-o---m-q-t-q-r-q-o-m-j-m-o-m-h---e---",
+    "mjmjqjmjlhlhohlhfjfjmjfjehlhqhe.",
+    "h-m-q-t-v-t-q-m-j-m-r-v-t-o-l-h-m-q-t-y-x-v-t-r-q-r-t-v-t---h---",
+    "c-e-g-e-c-e-g---d-f-a-f-d-f-a---e-g-b-g-e---c-e-g-e-c---",
+    "gbgbgbge.fafafad.egegegc.dfdfdf.",
+    "a-c-e-c-a-e---g-b-d-b-g---e-g-b-g-e-c---a-c-e---",
+    "e-g-j-g-e-j-m-j-g-j-m-q-m-j-m-q-t-q---m-j-g-e---"
+  ];
+  const ST = [160, 100, 140, 180, 120, 150, 110]; // ms per passo
+
+  let mus = 0, cur = -1, mpos = 0, mnext = 0, mnote = 0;
+  let AC, osc, gn;
+
+  // Inizializza l'audio (deve essere chiamato dopo un gesto utente)
+  function audio() {
+    if (AC) {
+      if (AC.state === 'suspended') AC.resume();
+      return;
+    }
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    osc = AC.createOscillator();
+    osc.type = 'square';
+    gn = AC.createGain();
+    gn.gain.value = 0;
+    osc.connect(gn);
+    gn.connect(AC.destination);
+    osc.start();
+  }
+
+  // Suona una frequenza (0 = silenzio)
+  function snd(f) {
+    if (!gn) return;
+    const t = AC.currentTime;
+    osc.frequency.setValueAtTime(f || 1, t);
+    gn.gain.setValueAtTime(f && suoni && musica ? volume * 0.017 : 0, t);
+  }
+
+  // Suono "tic" ad ogni lettera del dialogo (ignorato se suoni/volume off).
+  // Frequenza leggermente variabile con ci per non essere monotono.
+  // Per silenziarlo: non chiamarlo da dlg(), oppure alza la soglia volume.
+  function typeSnd() {
+    if (!suoni || !volume) return;
+    try {
+      audio();
+      if (!AC) return;
+      const o = AC.createOscillator();
+      const g = AC.createGain();
+      o.type = 'square';
+      o.frequency.value = 720 + (ci % 4) * 55;
+      const t = AC.currentTime;
+      g.gain.setValueAtTime(volume * 0.02, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
+      o.connect(g).connect(AC.destination);
+      o.start(t);
+      o.stop(t + 0.03);
+    } catch (e) {}
+  }
+
+  // Aggiorna la musica ogni 10 ms
+  function music() {
+    if (!gn) return;
+    const n = performance.now();
+    if (mus !== cur) {
+      cur = mus;
+      mpos = 0;
+      mnext = n;
+      mnote = 0;
+      snd(0);
+    }
+    const s = TR[cur];
+    if (n >= mnext) {
+      const c = s[mpos];
+      if (c !== '-') {
+        mnote = c === '.' ? 0 : 440 * 2 ** ((c.charCodeAt(0) - 97 - 9) / 12);
+        snd(mnote);
+      }
+      mpos = (mpos + 1) % s.length;
+      mnext = n - mnext > 500 ? n + ST[cur] : mnext + ST[cur];
+    }
+    if (mnote && n >= mnext - ST[cur] / 4 && s[mpos] !== '-') {
+      snd(0);
+      mnote = 0;
+    }
+  }
+
+  // Avvio
+  reset();
+  setInterval(() => { if (attivo) tick(); }, 33);
+  setInterval(() => { if (attivo) music(); }, 10);
+
+  // Input del gioco
+  function key(k, v) {
+    if (v) audio();
+    if (v && !K[k]) prs[k] = 1;
+    K[k] = v;
+  }
+
+  return {
+    key,
+    audio,
+    save,
+    load,
+    hasSave,
+    reset,
+    ferma() {
+      K = [0, 0, 0, 0, 0];
+      prs = [0, 0, 0, 0, 0];
+      snd(0);
+      mnote = 0;
+      cur = -1;
+    }
+  };
+})();
+
+// ---------- COLLEGAMENTO CONSOLE ↔ GIOCO ----------
+// Due canvas: #c = menu console (160x144), #g = framebuffer gioco (120x120)
+const schermoMenu = document.getElementById('c');
+const schermoGioco = document.getElementById('g');
+
+// Mostra il canvas di gioco e fa partire il loop FARO (attivo=true)
+function entra() {
+  attivo = avviato = true;
+  schermo = 'gioco';
+  daPausa = false;
+  schermoMenu.style.display = 'none';
+  schermoGioco.style.display = 'block';
+}
+
+// Torna al menu principale: senza salvataggio il progresso di sessione e' perso
+function esci() {
+  attivo = false;
+  avviato = false;
+  schermo = 'menu';
+  sel = 0;
+  daPausa = false;
+  msgSalva = 0;
+  FARO.ferma();
+  FARO.reset(); // annulla progresso non salvato
+  schermoGioco.style.display = 'none';
+  schermoMenu.style.display = '';
+}
+
+// B in partita: congela il gioco e apre il menu PAUSA sulla console
+function pausa() {
+  attivo = false;
+  schermo = 'pausa';
+  sel = 0;
+  daPausa = true;
+  FARO.ferma();
+  schermoGioco.style.display = 'none';
+  schermoMenu.style.display = '';
+}
+
+// Da PAUSA -> RIPRENDI: riattiva il gioco senza resettare la storia
+function riprendi() {
+  daPausa = false;
+  entra();
+}
+
+// Mappatura tasti
+const DIR = { su: 0, giu: 1, sx: 2, dx: 3, ok: 4 };
+const TASTI = {
+  ArrowUp: 'su', ArrowDown: 'giu', ArrowLeft: 'sx', ArrowRight: 'dx',
+  w: 'su', s: 'giu', a: 'sx', d: 'dx',
+  Enter: 'ok', ' ': 'ok', z: 'ok',
+  Escape: 'no', Backspace: 'no', x: 'no'
+};
+
+const tasto = e => TASTI[e.key.length > 1 ? e.key : e.key.toLowerCase()];
+
+function giu(k) {
+  if (!attivo) premi(k);
+  else if (k === 'no') {
+    pausa();
+    beep(330);
+  } else {
+    FARO.key(DIR[k], 1);
+  }
+}
+
+function su(k) {
+  if (k in DIR) FARO.key(DIR[k], 0);
+}
+
+// Eventi tastiera
+addEventListener('keydown', e => {
+  const k = tasto(e);
+  if (k) {
+    e.preventDefault();
+    if (!(e.repeat && attivo)) giu(k);
+  }
+});
+addEventListener('keyup', e => {
+  const k = tasto(e);
+  if (k) su(k);
+});
+addEventListener('blur', () => Object.keys(DIR).forEach(su));
+
+// Eventi touch / mouse
+document.querySelectorAll('[data-k]').forEach(b => {
+  const k = b.dataset.k;
+  b.onpointerdown = e => {
+    e.preventDefault();
+    giu(k);
+  };
+  b.onpointerup = () => {
+    if (ac) ac.resume();
+    if (avviato || schermo === 'gioco') FARO.audio();
+    su(k);
+  };
+  b.onpointerleave = b.onpointercancel = () => su(k);
+});
+
+document.oncontextmenu = e => e.preventDefault();
+
+// Loop di disegno della console
+(function ciclo(t) {
+  disegna(t);
+  requestAnimationFrame(ciclo);
+})(0);
+</script>
+</body>
+</html>
